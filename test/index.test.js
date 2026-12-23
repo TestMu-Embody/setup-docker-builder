@@ -102,13 +102,13 @@ test('off Embody the builder is made and its cache is none', async () => {
   const outputs = await run({env, exec: fakeDocker().exec, socketPath: '/nonexistent/disks.sock', stateDir, statfs: disk,
     log: line => logs.push(line)});
   assert.deepEqual(outputs, {name: 'embody', cache: 'none'});
-  assert.match(logs.join('\n'), /::notice::Not an Embody runner/);
+  assert.match(logs.join('\n'), /::notice::No Embody disk on this runner/);
 });
 
 test('a second setup in the same job reuses the builder', async () => {
   const docker = fakeDocker({builderExists: true});
   await run({env: job().env, exec: docker.exec, socketPath: '/nonexistent/disks.sock', log: () => {}});
-  assert.deepEqual(docker.calls, ['buildx inspect embody', 'buildx use embody']);
+  assert.deepEqual(docker.calls, ['version', 'buildx inspect embody', 'buildx use embody']);
 });
 
 test('buildx waits for BuildKit to answer, and gives up after its tries', async () => {
@@ -132,6 +132,12 @@ test('buildx waits for BuildKit to answer, and gives up after its tries', async 
   };
   await assert.rejects(run({env: job().env, exec: never, socketPath: '/nonexistent/disks.sock', stateDir: job().stateDir, statfs: disk,
     readyPollMs: 1, log: () => {}}), /BuildKit did not answer within 0.03 s/);
+});
+
+test('a runner without Docker fails the step and says so', async () => {
+  const exec = () => { throw Object.assign(new Error('spawnSync docker ENOENT'), {code: 'ENOENT'}); };
+  await assert.rejects(run({env: job().env, exec, socketPath: '/nonexistent/disks.sock', log: () => {}}),
+    /Docker is not installed or not running on this runner/);
 });
 
 test('BuildKit that cannot start fails the step with docker\'s error', async () => {

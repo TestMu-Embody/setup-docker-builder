@@ -114,7 +114,7 @@ function fail(what, err) {
 async function stateDisk(stateDir, socketPath, timeoutMs, log) {
   if (!fs.existsSync(socketPath)) {
     fs.mkdirSync(stateDir, {recursive: true});
-    log(`::notice::Not an Embody runner: builder ${BUILDER}'s cache stays on this machine.`);
+    log(`::notice::No Embody disk on this runner: builder ${BUILDER}'s cache stays on this machine.`);
     return 'none';
   }
   let answer = {};
@@ -134,6 +134,9 @@ async function stateDisk(stateDir, socketPath, timeoutMs, log) {
 async function run({env = process.env, exec = docker, socketPath = AGENT_SOCKET, stateDir = STATE_DIR, timeoutMs = ANSWER_TIMEOUT_MS,
   statfs = fs.statfsSync, readyPollMs = READY_POLL_MS, log = console.log} = {}) {
   const inputs = readInputs(env);
+  if (!succeeds(exec, ['version'])) {
+    throw new Error('Docker is not installed or not running on this runner, so there is no builder to set up');
+  }
   if (succeeds(exec, ['buildx', 'inspect', BUILDER])) { // a second setup in the same job
     exec(['buildx', 'use', BUILDER]);
     return {name: BUILDER, cache: 'none'};
