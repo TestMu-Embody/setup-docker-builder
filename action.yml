@@ -1,0 +1,27 @@
+name: "Embody Docker Builder"
+description: "A buildx builder whose cache carries over between jobs on Embody runners, with no cache-from or cache-to."
+branding:
+  icon: layers
+  color: blue
+inputs:
+  platforms:
+    description: "Platforms the builder builds for, comma-separated (for example linux/amd64,linux/arm64). Default: the runner's own."
+    required: false
+    default: ""
+  buildkit-image:
+    description: "The BuildKit image the builder runs."
+    required: false
+    default: "moby/buildkit:buildx-stable-1"
+  max-cache-gb:
+    description: "How much build cache BuildKit keeps, in GB. 0 means 80% of the builder disk."
+    required: false
+    default: "0"
+outputs:
+  name:
+    description: "The builder's name, embody. It is buildx's current builder, so docker/build-push-action uses it with its builder input left empty."
+  cache:
+    description: "warm (the builder's cache came back), cold (it starts empty) or none (no builder disk, or the runner is not Embody's)"
+runs:
+  using: node24
+  main: index.js
+  post: post.js

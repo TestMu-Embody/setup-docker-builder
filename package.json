@@ -1,0 +1,7 @@
+{
+  "name": "embody-setup-docker-builder",
+  "private": true,
+  "scripts": {
+    "test": "node --test"
+  }
+}
