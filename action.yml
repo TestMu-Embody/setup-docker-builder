@@ -13,7 +13,7 @@ inputs:
     required: false
     default: "moby/buildkit:buildx-stable-1"
   max-cache-gb:
-    description: "How much build cache BuildKit keeps, in GB. 0 means 80% of the builder disk."
+    description: "How much build cache BuildKit keeps, in GB. 0 means 80% of the builder disk, or BuildKit's own limits on a Mac."
     required: false
     default: "0"
 outputs:

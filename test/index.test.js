@@ -7,9 +7,10 @@ const os = require('node:os');
 const path = require('node:path');
 const {test} = require('node:test');
 
-const {readInputs, cacheGB, buildkitdConfig, runArgs, createArgs, run} = require('../index.js');
+const {readInputs, cacheGB, buildkitdConfig, runArgs, macRunArgs, createArgs, run: runOn} = require('../index.js');
 const {stop} = require('../post.js');
 
+const run = options => runOn({platform: 'linux', ...options});
 const scratch = () => fs.mkdtempSync(path.join(os.tmpdir(), 'docker-builder-'));
 const disk = () => ({bsize: 4096, blocks: 20e9 / 4096}); // a 20 GB builder disk
 
@@ -103,6 +104,22 @@ test('off Embody the builder is made and its cache is none', async () => {
     log: line => logs.push(line)});
   assert.deepEqual(outputs, {name: 'embody', cache: 'none'});
   assert.match(logs.join('\n'), /::notice::No Embody disk on this runner/);
+});
+
+test('on a Mac the state is on the Docker disk, and nothing of the Mac is mounted', async () => {
+  const {env, stateDir} = job();
+  for (const [total, cache] of [['Reclaimable:\t0B\nTotal:\t\t0B\n', 'cold'], ['Reclaimable:\t10B\nTotal:\t\t10B\n', 'warm']]) {
+    const docker = fakeDocker(), exec = args => {
+      docker.exec(args);
+      return {info: '/var/lib/agent-docker/data\n', exec: total}[args[0]] || '';
+    };
+    const outputs = await runOn({env, exec, platform: 'darwin', socketPath: '/nonexistent/disks.sock', stateDir, log: () => {}});
+    assert.deepEqual(outputs, {name: 'embody', cache});
+    assert.ok(docker.calls.includes('run --detach --name embody-buildkitd --privileged ' +
+      '--volume /var/lib/agent-docker/data/embody-buildkit:/var/lib/buildkit moby/buildkit:buildx-stable-1'));
+  }
+  assert.ok(!fs.existsSync(stateDir), 'no state folder on the Mac');
+  assert.deepEqual(macRunArgs('b', '/data', 5).slice(-3), ['b', '--oci-worker-gc', '--oci-worker-gc-keepstorage=5000']);
 });
 
 test('a second setup in the same job reuses the builder', async () => {
