@@ -1,6 +1,6 @@
 # Embody Docker Builder
 
-A buildx builder whose cache carries over between jobs on Embody's Linux runners, with no `cache-from` or `cache-to`.
+A buildx builder whose cache carries over between jobs on Embody's runners, with no `cache-from` or `cache-to`.
 BuildKit runs in a container with its state on the repository's builder disk, which comes back as the last job that
 passed left it.
 
@@ -25,14 +25,14 @@ A plain `docker build` needs no action: each repository's Docker disk already ke
 | --- | --- | --- |
 | `platforms` | the runner's own | Platforms to build for, comma-separated, for example `linux/amd64,linux/arm64` |
 | `buildkit-image` | `moby/buildkit:buildx-stable-1` | The BuildKit image to run |
-| `max-cache-gb` | `0` | How much build cache BuildKit keeps, in GB. `0` means 80% of the builder disk. |
+| `max-cache-gb` | `0` | How much build cache BuildKit keeps, in GB. `0` means 80% of the builder disk, or BuildKit's own limits on a Mac. |
 
 ## Outputs
 
 | Output | Values |
 | --- | --- |
 | `name` | `embody`. It is buildx's current builder, so `docker/build-push-action` uses it with its `builder` input left empty. |
-| `cache` | `warm`, `cold`, or `none` (no builder disk, or the runner is not Embody's) |
+| `cache` | `warm`, `cold`, or `none` (no builder disk, or the runner is not Embody's). On a Mac, `warm` or `cold`: whether BuildKit found any cache. |
 
 ## How it behaves
 
@@ -41,6 +41,9 @@ A plain `docker build` needs no action: each repository's Docker disk already ke
    cache under `max-cache-gb`.
 3. Creates the buildx builder `embody` on it (the `remote` driver) and makes it current.
 4. After the job's steps, the post step stops BuildKit, so it closes its database before the disk is saved.
+
+On a Mac runner with Docker, BuildKit's state is on the repository's Docker disk instead, which is saved the same way. It
+builds Linux images.
 
 Without a builder disk, or on another runner, the builder still works; it just keeps no cache between jobs.
 
