@@ -37,7 +37,7 @@ async function fakeAgent(t, answer) {
     let text = '';
     request.on('data', chunk => { text += chunk; });
     request.on('end', () => {
-      bodies.push(JSON.parse(text));
+      bodies.push(request.url === '/v1/disks' ? JSON.parse(text) : request.url);
       response.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify(answer));
     });
   });
@@ -56,7 +56,7 @@ function job(inputs = {}) {
 
 test('readInputs refuses a bad size', () => {
   assert.deepEqual(readInputs(job({platforms: 'linux/amd64,linux/arm64'}).env),
-    {platforms: 'linux/amd64,linux/arm64', image: 'moby/buildkit:buildx-stable-1', maxCacheGB: 0});
+    {platforms: 'linux/amd64,linux/arm64', image: 'moby/buildkit:buildx-stable-1', maxCacheGB: 0, fallback: true});
   assert.throws(() => readInputs(job({'max-cache-gb': 'lots'}).env), /max-cache-gb must be a whole number/);
 });
 
@@ -81,12 +81,24 @@ test('on Embody the builder disk is asked for, BuildKit starts on it, and post s
   assert.ok(docker.calls.some(call => call.startsWith(`run --detach --name embody-buildkitd --privileged --volume ${stateDir}:/var/lib/buildkit`)));
   assert.ok(docker.calls.includes('buildx create --name embody --driver remote --use --bootstrap docker-container://embody-buildkitd'));
   assert.equal(fs.readFileSync(env.GITHUB_OUTPUT, 'utf8'), 'name=embody\ncache=warm\n');
-  assert.equal(fs.readFileSync(env.GITHUB_STATE, 'utf8'), 'container=embody-buildkitd\n');
+  assert.equal(fs.readFileSync(env.GITHUB_STATE, 'utf8'), 'container=embody-buildkitd\ndisk=R1\n');
 
   const post = fakeDocker();
-  assert.equal(stop({env: {STATE_container: 'embody-buildkitd'}, exec: post.exec, log: () => {}}), true);
-  assert.deepEqual(post.calls, ['stop --time 30 embody-buildkitd']);
-  assert.equal(stop({env: {}, exec: post.exec, log: () => {}}), false, 'nothing to stop when main never started it');
+  const state = {STATE_container: 'embody-buildkitd', STATE_disk: 'R1'};
+  assert.equal(await stop({env: state, exec: post.exec, socketPath: agent.socketPath, log: () => {}}), true);
+  assert.deepEqual(post.calls, ['stop --time 30 embody-buildkitd', 'inspect --format {{.State.ExitCode}} embody-buildkitd']);
+  assert.equal(agent.bodies.length, 1, 'a stopped BuildKit\'s disk is saved');
+  assert.equal(await stop({env: {}, exec: post.exec, log: () => {}}), false, 'nothing to stop when main never started it');
+});
+
+test('a BuildKit that was killed, or not stopped, leaves its disk unsaved', async t => {
+  const env = {STATE_container: 'embody-buildkitd', STATE_disk: 'R1'};
+  for (const exec of [args => args[0] === 'inspect' ? '137\n' : '', fakeDocker({failing: {stop: 'no answer'}}).exec]) {
+    const agent = await fakeAgent(t, {}), logs = [];
+    assert.equal(await stop({env, exec, socketPath: agent.socketPath, log: line => logs.push(line)}), false);
+    assert.deepEqual(agent.bodies, ['/v1/disks/R1/discard']);
+    assert.match(logs.join('\n'), /::warning::[^]*cache is not saved/);
+  }
 });
 
 test('without a builder disk the builder still works, with no cache to keep', async t => {
@@ -147,7 +159,7 @@ test('buildx waits for BuildKit to answer, and gives up after its tries', async 
     }
     return fakeDocker().exec(args);
   };
-  await assert.rejects(run({env: job().env, exec: never, socketPath: '/nonexistent/disks.sock', stateDir: job().stateDir, statfs: disk,
+  await assert.rejects(run({env: job({fallback: 'false'}).env, exec: never, socketPath: '/nonexistent/disks.sock', stateDir: job().stateDir, statfs: disk,
     readyPollMs: 1, log: () => {}}), /BuildKit did not answer within 0.03 s/);
 });
 
@@ -157,8 +169,21 @@ test('a runner without Docker fails the step and says so', async () => {
     /Docker is not installed or not running on this runner/);
 });
 
-test('BuildKit that cannot start fails the step with docker\'s error', async () => {
-  const {env, stateDir} = job();
+test('BuildKit that cannot start leaves Docker\'s default builder, and the disk unsaved', async t => {
+  const agent = await fakeAgent(t, {request_id: 'R1', result: 'mounted', cache: 'warm'});
+  const {env, stateDir} = job(), docker = fakeDocker({failing: {run: 'Unable to find image\n'}}), logs = [];
+  fs.mkdirSync(stateDir);
+  const outputs = await run({env, exec: docker.exec, socketPath: agent.socketPath, stateDir, statfs: disk, log: line => logs.push(line)});
+  assert.deepEqual(outputs, {name: 'default', cache: 'none'});
+  assert.equal(fs.readFileSync(env.GITHUB_OUTPUT, 'utf8'), 'name=default\ncache=none\n');
+  assert.ok(!fs.existsSync(env.GITHUB_STATE), 'post.js has nothing to stop');
+  assert.deepEqual(docker.calls.slice(-2), ['buildx rm embody', 'rm --force embody-buildkitd']);
+  assert.equal(agent.bodies[1], '/v1/disks/R1/discard');
+  assert.match(logs.join('\n'), /::warning::starting BuildKit failed: Unable to find image\. Builds use Docker's default builder/);
+});
+
+test('without the fallback, BuildKit that cannot start fails the step with docker\'s error', async () => {
+  const {env, stateDir} = job({fallback: 'false'});
   await assert.rejects(run({env, exec: fakeDocker({failing: {run: 'Unable to find image\n'}}).exec, socketPath: '/nonexistent/disks.sock',
     stateDir, statfs: disk, log: () => {}}), /starting BuildKit failed: Unable to find image/);
 });
