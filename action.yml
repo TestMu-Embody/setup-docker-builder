@@ -16,9 +16,13 @@ inputs:
     description: "How much build cache BuildKit keeps, in GB. 0 means 80% of the builder disk, or BuildKit's own limits on a Mac."
     required: false
     default: "0"
+  fallback:
+    description: "When BuildKit can't start: true warns and leaves Docker's default builder, false fails the step."
+    required: false
+    default: "true"
 outputs:
   name:
-    description: "The builder's name, embody. It is buildx's current builder, so docker/build-push-action uses it with its builder input left empty."
+    description: "The builder's name: embody, or default after a fallback. It is buildx's current builder, so docker/build-push-action uses it with its builder input left empty."
   cache:
     description: "warm (the builder's cache came back), cold (it starts empty) or none (no builder disk, or the runner is not Embody's)"
 runs:
